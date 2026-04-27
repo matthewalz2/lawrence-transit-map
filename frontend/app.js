@@ -5,11 +5,112 @@ L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', {
   maxZoom: 18
 }).addTo(map);
 
-
 let vehicleMarkers = {};
 let previousPositions = {};
+let speedHistory = {};
+let delayScores = {};
+let stopsData = [];
 
+// -----------------------------
+// Helper: Near Stop
+// -----------------------------
+function isNearStop(lat, lon) {
+  let threshold = 0.002;
+
+  for (let s of stopsData) {
+    let dLat = lat - s.lat;
+    let dLon = lon - s.lon;
+    let dist = Math.sqrt(dLat * dLat + dLon * dLon);
+
+    if (dist < threshold) return true;
+  }
+
+  return false;
+}
+
+function snapToRail(lat, lon) {
+  let closestPoint = null;
+  let minDist = Infinity;
+
+  for (let i = 0; i < railCoords.length - 1; i++) {
+    let [lon1, lat1] = railCoords[i];
+    let [lon2, lat2] = railCoords[i + 1];
+
+    // Vector projection onto segment
+    let dx = lon2 - lon1;
+    let dy = lat2 - lat1;
+
+    let t = ((lon - lon1) * dx + (lat - lat1) * dy) / (dx * dx + dy * dy);
+
+    t = Math.max(0, Math.min(1, t)); // clamp to segment
+
+    let projLon = lon1 + t * dx;
+    let projLat = lat1 + t * dy;
+
+    let dLat = lat - projLat;
+    let dLon = lon - projLon;
+    let dist = dLat * dLat + dLon * dLon;
+
+    if (dist < minDist) {
+      minDist = dist;
+      closestPoint = [projLat, projLon];
+    }
+  }
+
+  return closestPoint || [lat, lon];
+}
+
+// -----------------------------
+// Load Stops FIRST
+// -----------------------------
+async function loadStops(){
+  const res = await fetch("http://127.0.0.1:8000/stops");
+  const data = await res.json();
+
+  stopsData = data;
+
+  data.forEach(s => {
+    L.circleMarker([s.lat, s.lon], {
+      radius: 3,
+      color: 'grey'
+    }).addTo(map)
+    .bindPopup(s.name);
+  });
+}
+
+//Animation
+function animateMarker(marker, start, end, duration = 4500) {
+  let startTime = performance.now();
+
+  function animate(currentTime) {
+    let elapsed = currentTime - startTime;
+    let t = elapsed / duration;
+if (t > 1) t = 1;
+
+    let lat = start.lat + (end.lat - start.lat) * t;
+    let lon = start.lon + (end.lon - start.lon) * t;
+
+    marker.setLatLng([lat, lon]);
+
+    if (t < 1) {
+      requestAnimationFrame(animate);
+    }
+  }
+
+  requestAnimationFrame(animate);
+}
+
+
+
+
+
+
+// -----------------------------
+// Vehicles
+// -----------------------------
 async function loadVehicles() {
+  if (stopsData.length === 0) return; // ✅ wait until stops loaded
+
   const res = await fetch("http://127.0.0.1:8000/vehicles");
   const data = await res.json();
 
@@ -20,67 +121,154 @@ async function loadVehicles() {
     let prev = previousPositions[id];
     currentIds.add(id);
 
-    let directionLabel = v.direction === 0 ? "Direction 0" : "Direction 1";
+    // -----------------------------
+    // Color by route
+    // -----------------------------
+    let color =
+      v.route.includes("Red") ? "red" :
+      v.route.includes("Green") ? "green" :
+      v.route.includes("Blue") ? "blue" :
+      v.route.includes("Orange") ? "orange" :
+      "gray";
 
-    let color;
-    if (v.route.includes("Red")) {
-      color = "red";
-    } else if (v.route.includes("Green")) {
-      color = "green";
-    } else if (v.route.includes("Blue")) {
-      color = "blue";
-    } else if (v.route.includes("Orange")) {
-      color = "orange";
-    } else {
-      color = "gray";
+    // -----------------------------
+    // Speed
+    // -----------------------------
+    let speed = 0;
+
+    if (prev) {
+      let dLat = v.lat - prev.lat;
+      let dLon = v.lon - prev.lon;
+
+      let distance = Math.sqrt(dLat * dLat + dLon * dLon);
+      let dt = (Date.now() - prev.time) / 1000;
+
+      if (dt > 0 && dt < 15) {
+        speed = distance / dt;
+      }
     }
 
-// Movement calculation
-let movement = 0;
-let speed = 0;
-let opacity = 0.8;
+    // -----------------------------
+    // Smooth speed
+    // -----------------------------
+    if (!speedHistory[id]) speedHistory[id] = [];
+    speedHistory[id].push(speed);
 
-if (prev) {
-  let dLat = v.lat - prev.lat;
-  let dLon = v.lon - prev.lon;
+    if (speedHistory[id].length > 5) {
+      speedHistory[id].shift();
+    }
 
-  let dt = (Date.now() - prev.time) / 1000; // time in seconds
-  let distance = Math.sqrt(dLat * dLat + dLon * dLon); // simple distance formula (Euclidean)
-  speed = distance / dt; // speed = distance / time
+    let avgSpeed =
+      speedHistory[id].reduce((a, b) => a + b, 0) /
+      speedHistory[id].length;
 
-  movement = Math.abs(dLat) + Math.abs(dLon);
-  console.log("Speed:", speed);
-}
+    // -----------------------------
+    // Thresholds
+    // -----------------------------
+    let slowThreshold =
+      v.route.includes("Green") ? 0.0003 :
+      v.route.includes("Red") ? 0.0005 :
+      v.route.includes("Blue") ? 0.0006 :
+      0.0005;
 
-// Now this uses the correct movement
-if (prev) {
-  if (speed < 0.0002) {
-    opacity = 0.2; //stopped/stationary
-  } else if (speed < 0.0006) {
-    opacity = 0.5; //slow
+    let verySlowThreshold = slowThreshold * 0.15;
+
+    // -----------------------------
+    // Context
+    // -----------------------------
+    let nearStop = isNearStop(v.lat, v.lon);
+
+    let isVerySlow = avgSpeed < verySlowThreshold;
+    let isSlow = avgSpeed < slowThreshold;
+
+    // -----------------------------
+    // Delay Score (FIXED)
+    // -----------------------------
+    if (!delayScores[id]) delayScores[id] = 0;
+
+    if (!nearStop && isVerySlow) {
+      delayScores[id] += 0.5;
+    } else if (!nearStop && isSlow) {
+      delayScores[id] += 0.25;
+    } else {
+      delayScores[id] -= 2; // 🔥 stronger decay
+    }
+
+    // Clamp
+    delayScores[id] = Math.max(0, Math.min(10, delayScores[id]));
+
+    let isDelayed = delayScores[id] >= 8;
+    let isSlowing = delayScores[id] >= 3;
+
+    // -----------------------------
+    // Visual
+    // -----------------------------
+    let opacity = 0.8;
+    let radius = 6 + delayScores[id] * 0.4;
+
+    if (isDelayed) {
+      color = "black";
+      opacity = 1.0;
+    } else if (isSlowing) {
+      opacity = 0.5;
+    }
+
+// -----------------------------
+// Marker
+// -----------------------------
+if (vehicleMarkers[id]) {
+
+  // 🔥 USE CURRENT MARKER POSITION (THIS IS THE FIX)
+  let currentLatLng = vehicleMarkers[id].getLatLng();
+
+  let snappedStart = snapToRail(currentLatLng.lat, currentLatLng.lng);
+  let snappedEnd = snapToRail(v.lat, v.lon);
+
+  // 🔥 Jump protection
+  let dLat = snappedEnd[0] - snappedStart[0];
+  let dLon = snappedEnd[1] - snappedStart[1];
+  let dist = Math.sqrt(dLat * dLat + dLon * dLon);
+
+  if (dist > 0.01) {
+    // big jump → skip animation
+    vehicleMarkers[id].setLatLng(snappedEnd);
+
+  } else if (prev) {
+
+    let dt = (Date.now() - prev.time);
+
+    // smoother + overlapping animation
+    dt = Math.max(2500, Math.min(dt * 1.5, 9000));
+
+    animateMarker(
+      vehicleMarkers[id],
+      { lat: snappedStart[0], lon: snappedStart[1] },
+      { lat: snappedEnd[0], lon: snappedEnd[1] },
+      dt
+    );
+
   } else {
-    opacity = 0.8; //normal 
+    vehicleMarkers[id].setLatLng(snappedEnd);
   }
-}
-
-    // Smooth movement logic
-    if (vehicleMarkers[id]) {
-  vehicleMarkers[id].setLatLng([v.lat, v.lon]);
 
   vehicleMarkers[id].setStyle({
     color: color,
     fillColor: color,
-    fillOpacity: opacity
+    fillOpacity: opacity,
+    radius: radius
   });
 
-  vehicleMarkers[id].setPopupContent(`${v.route} - ${v.headsign}`);
-}
-    else {
+  vehicleMarkers[id].setPopupContent(
+    `${v.route} - ${v.headsign}` +
+    (isDelayed ? " ⚠️ Delayed" : "")
+  );
+
+    } else {
       let marker = L.circleMarker([v.lat, v.lon], {
-        radius: 6,
+        radius: radius,
         color: color,
         fillColor: color,
-        fillOpacity: opacity,
+        fillOpacity: opacity
       });
 
       marker.addTo(map)
@@ -89,7 +277,6 @@ if (prev) {
       vehicleMarkers[id] = marker;
     }
 
-    // Store current position for next iteration
     previousPositions[id] = {
       lat: v.lat,
       lon: v.lon,
@@ -97,40 +284,61 @@ if (prev) {
     };
   });
 
-  // Remove trains that disappeared
+  // -----------------------------
+  // Cleanup
+  // -----------------------------
   Object.keys(vehicleMarkers).forEach(id => {
     if (!currentIds.has(id)) {
       map.removeLayer(vehicleMarkers[id]);
       delete vehicleMarkers[id];
-      delete previousPositions[id]; // clean memory
+      delete previousPositions[id];
+      delete speedHistory[id];
+      delete delayScores[id];
     }
   });
 }
 
-// Initial load
-loadVehicles();
+//Rail line fetching
+let railCoords = []; // global
 
+async function loadRailLines() {
+  const res = await fetch("rail_lines.geojson");
+  const data = await res.json();
 
-async function loadStops(){
-    const res = await fetch("http://127.0.0.1:8000/stops");
-    const data = await res.json();
+  let layer = L.geoJSON(data, {
+    style: {
+      color: "black",
+      weight: 4
+    }
+  }).addTo(map);
 
-    data.forEach(s => {
-        L.circleMarker([s.lat, s.lon], {
-            radius: 3,
-            color: 'grey'
-        }).addTo(map)
-        .bindPopup(s.name);
-    });
+  // 🔥 Extract ALL coordinates
+  data.features.forEach(f => {
+    if (f.geometry.type === "LineString") {
+      railCoords.push(...f.geometry.coordinates);
+    } else if (f.geometry.type === "MultiLineString") {
+      f.geometry.coordinates.forEach(line => {
+        railCoords.push(...line);
+      });
+    }
+  });
+
+  map.fitBounds(layer.getBounds());
 }
 
-// Load Stops
-loadStops();
+// -----------------------------
+// Startup order (IMPORTANT)
+// -----------------------------
+async function start() {
+  await loadStops();
+  await loadRailLines();     // load stops FIRST
+  loadVehicles();
+  pollVehicles();
+}
 
-//Refresh vehicles every 5 seconds
 async function pollVehicles() {
-  await loadVehicles();         // wait until request + rendering finishes
-  setTimeout(pollVehicles, 5000); // then wait 5 seconds
+  await loadVehicles();
+  setTimeout(pollVehicles, 3000); // 🔥 was 5000
 }
 
-pollVehicles();
+start();
