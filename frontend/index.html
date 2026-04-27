@@ -1,0 +1,60 @@
+<!DOCTYPE html>
+<html>
+<head>
+  <title>MBTA Live Map</title>
+
+  <!-- Leaflet CSS -->
+  <link rel="stylesheet" href="https://unpkg.com/leaflet/dist/leaflet.css" />
+
+  <style>
+    #map {
+      height: 600px;
+    }
+
+    #legend {
+  position: absolute;
+  bottom: 20px;
+  left: 20px;
+  background: white;
+  padding: 10px 12px;
+  border-radius: 8px;
+  font-family: Arial, sans-serif;
+  font-size: 14px;
+  box-shadow: 0 2px 6px rgba(0,0,0,0.3);
+}
+
+.dot {
+  display: inline-block;
+  width: 12px;
+  height: 12px;
+  border-radius: 50%;
+  margin-right: 6px;
+}
+
+/* Colors */
+.red { background: red; }
+.green { background: green; }
+.blue { background: blue; }
+.orange { background: orange; }
+.gray { background: gray; }
+  </style>
+</head>
+<body>
+
+<h1>MBTA Live Map</h1>
+<div id="map"></div>
+<div id="legend">
+  <strong>MBTA Rail Lines</strong><br>
+  <div><span class="dot red"></span> Red Line</div>
+  <div><span class="dot green"></span> Green Line</div>
+  <div><span class="dot blue"></span> Blue Line</div>
+  <div><span class="dot orange"></span> Orange Line</div>
+  <div><span class="dot gray"></span> Other/Unknown</div>
+</div>
+
+<!-- Leaflet JS -->
+<script src="https://unpkg.com/leaflet/dist/leaflet.js"></script>
+<script src="app.js"></script>
+
+</body>
+</html>
