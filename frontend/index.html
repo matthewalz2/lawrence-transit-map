@@ -7,54 +7,126 @@
   <link rel="stylesheet" href="https://unpkg.com/leaflet/dist/leaflet.css" />
 
   <style>
-    #map {
-      height: 600px;
+    /* Fullscreen map setup */
+    html, body {
+      margin: 0;
+      padding: 0;
+      height: 100%;
+      font-family: Arial, sans-serif;
     }
 
+    #map {
+      position: absolute;
+      top: 0;
+      left: 0;
+      width: 100%;
+      height: 100%;
+      z-index: 0;
+    }
+
+    /* Status Widget */
+    #status_widget {
+      position: absolute;
+      top: 20px;
+      left: 20px;
+      z-index: 1000;
+
+      background: white;
+      padding: 15px;
+      border-radius: 12px;
+      box-shadow: 0 4px 12px rgba(0,0,0,0.25);
+      width: 220px;
+    }
+
+    #line-name {
+      margin: 0;
+      font-size: 18px;
+      font-weight: bold;
+    }
+
+    #line-status {
+      margin-top: 8px;
+      font-size: 16px;
+      font-weight: bold;
+    }
+
+    #last-updated {
+      font-size: 12px;
+      color: #555;
+      margin-top: 5px;
+    }
+
+    /* Status colors */
+    .stable {
+      background-color: #d4edda;
+    }
+
+    .unstable {
+      background-color: #fff3cd;
+    }
+
+    .unreliable {
+      background-color: #f8d7da;
+    }
+
+    /* Legend */
     #legend {
-  position: absolute;
-  bottom: 20px;
-  left: 20px;
-  background: white;
-  padding: 10px 12px;
-  border-radius: 8px;
-  font-family: Arial, sans-serif;
-  font-size: 14px;
-  box-shadow: 0 2px 6px rgba(0,0,0,0.3);
-}
+      position: absolute;
+      bottom: 20px;
+      left: 20px;
+      z-index: 1000;
 
-.dot {
-  display: inline-block;
-  width: 12px;
-  height: 12px;
-  border-radius: 50%;
-  margin-right: 6px;
-}
+      background: white;
+      padding: 10px 12px;
+      border-radius: 8px;
+      font-size: 14px;
+      box-shadow: 0 2px 6px rgba(0,0,0,0.3);
+    }
 
-/* Colors */
-.red { background: red; }
-.green { background: green; }
-.blue { background: blue; }
-.orange { background: orange; }
-.gray { background: gray; }
+    .dot {
+      display: inline-block;
+      width: 12px;
+      height: 12px;
+      border-radius: 50%;
+      margin-right: 6px;
+    }
+
+    /* Line colors */
+    .red { background: red; }
+    .green { background: green; }
+    .blue { background: blue; }
+    .orange { background: orange; }
+    .gray { background: gray; }
   </style>
 </head>
+
 <body>
 
-<h1>MBTA Live Map</h1>
-<div id="map"></div>
-<div id="legend">
-  <strong>MBTA Rail Lines</strong><br>
-  <div><span class="dot red"></span> Red Line</div>
-  <div><span class="dot green"></span> Green Line</div>
-  <div><span class="dot blue"></span> Blue Line</div>
-  <div><span class="dot orange"></span> Orange Line</div>
-  <div><span class="dot gray"></span> Other/Unknown</div>
-</div>
+  <!-- Status Widget -->
+  <div id="status_widget">
+    <h2 id="line-name">Red Line</h2>
+    <p id="line-status">Loading...</p>
+    <p id="last-updated">--</p>
+  </div>
 
-<!-- Leaflet JS -->
-<script src="https://unpkg.com/leaflet/dist/leaflet.js"></script>
-<script src="app.js"></script>
+  <!-- Map -->
+  <div id="map"></div>
+
+  <!-- Legend -->
+  <div id="legend">
+    <strong>MBTA Rail Lines</strong><br>
+    <div><span class="dot red"></span> Red Line</div>
+    <div><span class="dot green"></span> Green Line</div>
+    <div><span class="dot blue"></span> Blue Line</div>
+    <div><span class="dot orange"></span> Orange Line</div>
+    <div><span class="dot gray"></span> Other/Unknown</div>
+  </div>
+
+  <!-- Leaflet JS -->
+  <script src="https://unpkg.com/leaflet/dist/leaflet.js"></script>
+
+  <!-- Your app logic -->
+  <script src="app.js"></script>
 
 </body>
 </html>
