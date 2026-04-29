@@ -11,6 +11,44 @@ let speedHistory = {};
 let delayScores = {};
 let stopsData = [];
 
+
+// -----------------------------
+// Status Widget
+// -----------------------------
+async function updateWidgetStatus() {
+  try {
+    const res = await fetch("http://127.0.0.1:8000/status");
+    const data = await res.json();
+
+    const statusEl = document.getElementById("line-status");
+    const updatedEl = document.getElementById("last-updated");
+    const widget = document.getElementById("status_widget");
+
+    if (!statusEl || !widget) return;
+
+    // MAIN STATE
+    statusEl.innerText = data.state;
+
+    // LAST UPDATED (you weren’t using this before)
+    if (updatedEl && data.last_updated) {
+      updatedEl.innerText = `Updated: ${data.last_updated}`;
+    }
+
+    // COLOR
+    if (data.state === "STABLE") {
+      widget.style.borderLeft = "6px solid green";
+    } else if (data.state === "UNSTABLE") {
+      widget.style.borderLeft = "6px solid orange";
+    } else {
+      widget.style.borderLeft = "6px solid red";
+    }
+
+  } catch (err) {
+    console.log("Widget error:", err);
+  }
+}
+
+
 // -----------------------------
 // Helper: Near Stop
 // -----------------------------
@@ -36,13 +74,11 @@ function snapToRail(lat, lon) {
     let [lon1, lat1] = railCoords[i];
     let [lon2, lat2] = railCoords[i + 1];
 
-    // Vector projection onto segment
     let dx = lon2 - lon1;
     let dy = lat2 - lat1;
 
     let t = ((lon - lon1) * dx + (lat - lat1) * dy) / (dx * dx + dy * dy);
-
-    t = Math.max(0, Math.min(1, t)); // clamp to segment
+    t = Math.max(0, Math.min(1, t));
 
     let projLon = lon1 + t * dx;
     let projLat = lat1 + t * dy;
@@ -78,17 +114,25 @@ async function loadStops(){
   });
 }
 
-//Animation
+// -----------------------------
+// Animation (IMPROVED)
+// -----------------------------
 function animateMarker(marker, start, end, duration = 4500) {
   let startTime = performance.now();
 
   function animate(currentTime) {
     let elapsed = currentTime - startTime;
     let t = elapsed / duration;
-if (t > 1) t = 1;
 
-    let lat = start.lat + (end.lat - start.lat) * t;
-    let lon = start.lon + (end.lon - start.lon) * t;
+    if (t > 1) t = 1;
+
+    // 🔥 Smooth easing (fixes choppiness)
+    let ease = t < 0.5
+      ? 2 * t * t
+      : 1 - Math.pow(-2 * t + 2, 2) / 2;
+
+    let lat = start.lat + (end.lat - start.lat) * ease;
+    let lon = start.lon + (end.lon - start.lon) * ease;
 
     marker.setLatLng([lat, lon]);
 
@@ -100,16 +144,11 @@ if (t > 1) t = 1;
   requestAnimationFrame(animate);
 }
 
-
-
-
-
-
 // -----------------------------
 // Vehicles
 // -----------------------------
 async function loadVehicles() {
-  if (stopsData.length === 0) return; // ✅ wait until stops loaded
+  if (stopsData.length === 0) return;
 
   const res = await fetch("http://127.0.0.1:8000/vehicles");
   const data = await res.json();
@@ -121,9 +160,6 @@ async function loadVehicles() {
     let prev = previousPositions[id];
     currentIds.add(id);
 
-    // -----------------------------
-    // Color by route
-    // -----------------------------
     let color =
       v.route.includes("Red") ? "red" :
       v.route.includes("Green") ? "green" :
@@ -131,9 +167,6 @@ async function loadVehicles() {
       v.route.includes("Orange") ? "orange" :
       "gray";
 
-    // -----------------------------
-    // Speed
-    // -----------------------------
     let speed = 0;
 
     if (prev) {
@@ -148,9 +181,6 @@ async function loadVehicles() {
       }
     }
 
-    // -----------------------------
-    // Smooth speed
-    // -----------------------------
     if (!speedHistory[id]) speedHistory[id] = [];
     speedHistory[id].push(speed);
 
@@ -162,9 +192,6 @@ async function loadVehicles() {
       speedHistory[id].reduce((a, b) => a + b, 0) /
       speedHistory[id].length;
 
-    // -----------------------------
-    // Thresholds
-    // -----------------------------
     let slowThreshold =
       v.route.includes("Green") ? 0.0003 :
       v.route.includes("Red") ? 0.0005 :
@@ -173,17 +200,11 @@ async function loadVehicles() {
 
     let verySlowThreshold = slowThreshold * 0.15;
 
-    // -----------------------------
-    // Context
-    // -----------------------------
     let nearStop = isNearStop(v.lat, v.lon);
 
     let isVerySlow = avgSpeed < verySlowThreshold;
     let isSlow = avgSpeed < slowThreshold;
 
-    // -----------------------------
-    // Delay Score (FIXED)
-    // -----------------------------
     if (!delayScores[id]) delayScores[id] = 0;
 
     if (!nearStop && isVerySlow) {
@@ -191,18 +212,14 @@ async function loadVehicles() {
     } else if (!nearStop && isSlow) {
       delayScores[id] += 0.25;
     } else {
-      delayScores[id] -= 2; // 🔥 stronger decay
+      delayScores[id] -= 2;
     }
 
-    // Clamp
     delayScores[id] = Math.max(0, Math.min(10, delayScores[id]));
 
     let isDelayed = delayScores[id] >= 8;
     let isSlowing = delayScores[id] >= 3;
 
-    // -----------------------------
-    // Visual
-    // -----------------------------
     let opacity = 0.8;
     let radius = 6 + delayScores[id] * 0.4;
 
@@ -213,55 +230,62 @@ async function loadVehicles() {
       opacity = 0.5;
     }
 
-// -----------------------------
-// Marker
-// -----------------------------
-if (vehicleMarkers[id]) {
+    // -----------------------------
+    // Marker (IMPROVED BLOCK)
+    // -----------------------------
+    if (vehicleMarkers[id]) {
 
-  // 🔥 USE CURRENT MARKER POSITION (THIS IS THE FIX)
-  let currentLatLng = vehicleMarkers[id].getLatLng();
+      let currentLatLng = vehicleMarkers[id].getLatLng();
 
-  let snappedStart = snapToRail(currentLatLng.lat, currentLatLng.lng);
-  let snappedEnd = snapToRail(v.lat, v.lon);
+      let snappedStart = snapToRail(currentLatLng.lat, currentLatLng.lng);
+      let snappedEnd = snapToRail(v.lat, v.lon);
 
-  // 🔥 Jump protection
-  let dLat = snappedEnd[0] - snappedStart[0];
-  let dLon = snappedEnd[1] - snappedStart[1];
-  let dist = Math.sqrt(dLat * dLat + dLon * dLon);
+      let dLat = snappedEnd[0] - snappedStart[0];
+      let dLon = snappedEnd[1] - snappedStart[1];
+      let dist = Math.sqrt(dLat * dLat + dLon * dLon);
 
-  if (dist > 0.01) {
-    // big jump → skip animation
-    vehicleMarkers[id].setLatLng(snappedEnd);
+      // 🔥 Ignore tiny jitter
+      if (dist < 0.00005) {
+        return;
+      }
 
-  } else if (prev) {
+      if (dist > 0.01) {
+        vehicleMarkers[id].setLatLng(snappedEnd);
 
-    let dt = (Date.now() - prev.time);
+      } else if (prev) {
 
-    // smoother + overlapping animation
-    dt = Math.max(2500, Math.min(dt * 1.5, 9000));
+        let dt = (Date.now() - prev.time);
 
-    animateMarker(
-      vehicleMarkers[id],
-      { lat: snappedStart[0], lon: snappedStart[1] },
-      { lat: snappedEnd[0], lon: snappedEnd[1] },
-      dt
-    );
+        // 🔥 Stable timing (fixes choppiness)
+        dt = Math.max(4000, Math.min(dt * 1.3, 8000));
 
-  } else {
-    vehicleMarkers[id].setLatLng(snappedEnd);
-  }
+        // prevent hard stops
+if (dist < 0.0002 && prev) {
+  return;
+}
+        
+        animateMarker(
+          vehicleMarkers[id],
+          { lat: snappedStart[0], lon: snappedStart[1] },
+          { lat: snappedEnd[0], lon: snappedEnd[1] },
+          dt
+        );
 
-  vehicleMarkers[id].setStyle({
-    color: color,
-    fillColor: color,
-    fillOpacity: opacity,
-    radius: radius
-  });
+      } else {
+        vehicleMarkers[id].setLatLng(snappedEnd);
+      }
 
-  vehicleMarkers[id].setPopupContent(
-    `${v.route} - ${v.headsign}` +
-    (isDelayed ? " ⚠️ Delayed" : "")
-  );
+      vehicleMarkers[id].setStyle({
+        color: color,
+        fillColor: color,
+        fillOpacity: opacity,
+        radius: radius
+      });
+
+      vehicleMarkers[id].setPopupContent(
+        `${v.route} - ${v.headsign}` +
+        (isDelayed ? " ⚠️ Delayed" : "")
+      );
 
     } else {
       let marker = L.circleMarker([v.lat, v.lon], {
@@ -284,9 +308,6 @@ if (vehicleMarkers[id]) {
     };
   });
 
-  // -----------------------------
-  // Cleanup
-  // -----------------------------
   Object.keys(vehicleMarkers).forEach(id => {
     if (!currentIds.has(id)) {
       map.removeLayer(vehicleMarkers[id]);
@@ -298,8 +319,10 @@ if (vehicleMarkers[id]) {
   });
 }
 
-//Rail line fetching
-let railCoords = []; // global
+// -----------------------------
+// Rail line fetching
+// -----------------------------
+let railCoords = [];
 
 async function loadRailLines() {
   const res = await fetch("rail_lines.geojson");
@@ -312,7 +335,6 @@ async function loadRailLines() {
     }
   }).addTo(map);
 
-  // 🔥 Extract ALL coordinates
   data.features.forEach(f => {
     if (f.geometry.type === "LineString") {
       railCoords.push(...f.geometry.coordinates);
@@ -326,19 +348,26 @@ async function loadRailLines() {
   map.fitBounds(layer.getBounds());
 }
 
+function pollWidget() {
+  updateWidgetStatus();
+  setTimeout(pollWidget, 5000);
+}
+
+
 // -----------------------------
-// Startup order (IMPORTANT)
+// Startup order
 // -----------------------------
 async function start() {
   await loadStops();
-  await loadRailLines();     // load stops FIRST
+  await loadRailLines();
   loadVehicles();
   pollVehicles();
+  pollWidget(); // 🔥 ADD THIS LINE
 }
 
 async function pollVehicles() {
   await loadVehicles();
-  setTimeout(pollVehicles, 3000); // 🔥 was 5000
+  setTimeout(pollVehicles, 3000);
 }
 
 start();
